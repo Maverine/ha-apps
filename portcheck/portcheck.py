@@ -1,4 +1,7 @@
-"""Port check: which doors (network ports) are open on the devices at home?"""
+"""Port check: which doors (network ports) are open on the devices at home?
+
+Also keeps an eye on what AdGuard Home says about each device, see adguard.py.
+"""
 
 import asyncio
 import datetime
@@ -12,6 +15,8 @@ import urllib.request
 
 import paho.mqtt.client as mqtt
 
+import adguard
+
 DATA = os.environ.get("PORTCHECK_DATA", "/data")
 ARP = os.environ.get("PORTCHECK_ARP", "/proc/net/arp")
 SUPERVISOR = os.environ.get("PORTCHECK_SUPERVISOR", "http://supervisor")
@@ -21,6 +26,8 @@ AT_ONCE = 100  # Doors tried at the same time, all devices together
 PER_DEVICE = 4  # ... and per device: some gadgets are easily overwhelmed
 HEARTBEAT_SECONDS = 300
 EXPIRE_SECONDS = 900
+LOOKUPS_SECONDS = 3600
+LOOKUPS_START_SECONDS = int(os.environ.get("PORTCHECK_START", "60"))
 
 STATE = "portcheck/state"  # ON while the app runs
 RESULT = "portcheck/result"  # Everything the page shows
@@ -66,6 +73,16 @@ DISCOVERY = {
         "device_class": "timestamp",
         "state_topic": RESULT,
         "value_template": "{{ value_json.last_check }}",
+        "device": DEVICE,
+    },
+    "homeassistant/sensor/portcheck/lookups/config": {
+        "name": "Lookups in 24 hours",
+        "unique_id": "portcheck_lookups",
+        "icon": "mdi:dns",
+        "state_class": "measurement",
+        "state_topic": adguard.RESULT,
+        "value_template": "{{ value_json.lookups }}",
+        "json_attributes_topic": adguard.RESULT,
         "device": DEVICE,
     },
     "homeassistant/button/portcheck/check_now/config": {
@@ -160,6 +177,7 @@ class Portcheck:
         self.client = client
         self.path = os.path.join(DATA, "doors.json")
         self.checking = asyncio.Lock()
+        self.looking = asyncio.Lock()
         self.wake = asyncio.Event()
         # devices: hardware address -> {"ip", "seen", "open": [ports], "approved": [ports],
         # "told": [ports already reported]}
@@ -169,6 +187,7 @@ class Portcheck:
                 self.memory = json.load(file)
         except FileNotFoundError:
             log("Nothing remembered yet: the first check is the starting point")
+        self.lookups = adguard.Lookups(self, neighbours, log) if options["adguard"] else None
 
     def save(self):
         with open(self.path + ".new", "w", encoding="utf-8") as file:
@@ -318,6 +337,8 @@ class Portcheck:
                 self.memory["names"] = {str(k).lower(): str(v) for k, v in names.items()}
                 self.save()
                 self.show()
+                if self.lookups and self.lookups.counts:
+                    self.lookups.show()
         elif topic == FORGET:
             mac, port = payload.decode().lower().split()
             device = self.memory["devices"].get(mac)
@@ -340,21 +361,32 @@ class Portcheck:
             self.client.publish(STATE, "ON")
             await asyncio.sleep(HEARTBEAT_SECONDS)
 
+    async def hourly(self):
+        await asyncio.sleep(LOOKUPS_START_SECONDS)
+        while True:
+            async with self.looking:
+                await self.lookups.update()
+            await asyncio.sleep(LOOKUPS_SECONDS)
+
     async def nightly(self):
         while True:
             now = datetime.datetime.now()
             then = datetime.datetime.combine(now.date(), self.at)
             if then <= now:
                 then += datetime.timedelta(days=1)
+            asked = True
             try:
                 await asyncio.wait_for(self.wake.wait(), (then - now).total_seconds())
             except asyncio.TimeoutError:
-                pass
+                asked = False
             self.wake.clear()
             try:
                 await self.check()
             except OSError as error:
                 log(f"The check failed: {error}")
+            if self.lookups and not asked:
+                async with self.looking:
+                    await self.lookups.update(nightly=True)
             await asyncio.sleep(1)
 
 
@@ -427,6 +459,8 @@ async def main():
     for number in (signal.SIGTERM, signal.SIGINT):
         asyncio.get_running_loop().add_signal_handler(number, stop.set)
     tasks = [asyncio.create_task(checker.heartbeat()), asyncio.create_task(checker.nightly())]
+    if checker.lookups:
+        tasks.append(asyncio.create_task(checker.hourly()))
     ended = asyncio.create_task(stop.wait())
     await asyncio.wait([ended, *tasks], return_when=asyncio.FIRST_COMPLETED)
     crashed = [task for task in tasks if task.done()]

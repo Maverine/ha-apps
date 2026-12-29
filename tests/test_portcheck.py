@@ -9,6 +9,10 @@ A, B, W = "aa:aa:aa:aa:aa:01", "aa:aa:aa:aa:aa:02", "aa:aa:aa:aa:aa:09"
 
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(s):
+        if s.path.startswith("/control/"):  # Pretends to be AdGuard Home
+            b = json.dumps({"top_clients": [{"127.0.0.2": 700}, {"127.0.0.9": 900}, {"172.30.32.3": 5}, {"127.0.0.7": 1}]}
+                           if "stats" in s.path else {"data": []}).encode()
+            s.send_response(200); s.end_headers(); s.wfile.write(b); return
         b = json.dumps({"data": {"host": "127.0.0.1", "port": 18831, "ssl": False, "username": "x", "password": "x"}}).encode()
         s.send_response(200); s.end_headers(); s.wfile.write(b)
     def log_message(*a): pass
@@ -53,7 +57,8 @@ async def go():
     o.update(networks=["127.0.0.0/28"], skip=[W.upper()], time="23:59")
     o["ports"] = [{**p, "port": p["port"] + 20000} for p in o["ports"]]
     json.dump(o, open(d + "/options.json", "w"))
-    env = {**os.environ, "SUPERVISOR_TOKEN": "t", "PORTCHECK_SUPERVISOR": "http://127.0.0.1:18082", "PORTCHECK_DATA": d, "PORTCHECK_ARP": d + "/arp"}
+    env = {**os.environ, "SUPERVISOR_TOKEN": "t", "PORTCHECK_SUPERVISOR": "http://127.0.0.1:18082", "PORTCHECK_DATA": d, "PORTCHECK_ARP": d + "/arp",
+           "PORTCHECK_ADGUARD": "http://127.0.0.1:18082", "PORTCHECK_START": "3"}
     start = lambda: subprocess.Popen([sys.executable, "-u", HERE + "/portcheck/portcheck.py"], env=env)
 
     async def check():
@@ -74,6 +79,10 @@ async def go():
     assert new == [] and res["open"] == 2 and res["devices_checked"] == 2, (new, res)
     assert res["devices"][0]["name"] == "Office PC" and res["devices"][1]["name"] == "Kitchen", res
     print("ok  first check is the starting point, names work")
+
+    dns = json.loads(got["portcheck/dns"][-1])
+    assert dns["busiest"] == [{"name": "Office PC", "count": 700, "normal": None}] and dns["unidentified"] == 1, dns
+    print("ok  AdGuard numbers per device, without the skipped one")
 
     late = door("127.0.0.2", 23389); door("127.0.0.3", 20080)
     new, res = await check()

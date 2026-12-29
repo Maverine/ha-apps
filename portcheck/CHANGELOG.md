@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0
+
+- Reads from AdGuard Home how many lookups each device makes, and which device tried to reach a dangerous site.
+  No login needed, and nothing in AdGuard Home is changed. Switch it off with `adguard: false`.
+
 ## 1.1.0
 
 - Doors on a device that is off no longer wait for approval.
