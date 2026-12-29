@@ -1,0 +1,109 @@
+name: Port check
+version: "1.0.1"
+slug: portcheck
+url: https://github.com/Maverine/ha-apps
+description: Checks every night which doors (network ports) are open on the devices at home.
+arch:
+  - aarch64
+  - amd64
+startup: services
+boot: auto
+init: true
+host_network: true
+services:
+  - mqtt:need
+options:
+  time: "04:30"
+  networks:
+    - 10.0.0.0/24
+    - 192.168.101.0/24
+  skip: []
+  ports:
+    - port: 22
+      name: "SSH"
+      level: red
+    - port: 23
+      name: "Telnet"
+      level: red
+    - port: 1080
+      name: "Proxy"
+      level: red
+    - port: 2323
+      name: "Telnet, second door"
+      level: red
+    - port: 2375
+      name: "Docker control"
+      level: red
+    - port: 3389
+      name: "Remote Desktop"
+      level: red
+    - port: 4444
+      name: "Often used by malware"
+      level: red
+    - port: 5555
+      name: "Android debugging"
+      level: red
+    - port: 5900
+      name: "VNC"
+      level: red
+    - port: 5985
+      name: "Windows remote control"
+      level: red
+    - port: 21118
+      name: "RustDesk"
+      level: red
+    - port: 21
+      name: "FTP"
+      level: yellow
+    - port: 53
+      name: "DNS"
+      level: yellow
+    - port: 80
+      name: "Web page"
+      level: yellow
+    - port: 139
+      name: "File sharing, old"
+      level: yellow
+    - port: 443
+      name: "Secure web page"
+      level: yellow
+    - port: 445
+      name: "File sharing"
+      level: yellow
+    - port: 554
+      name: "Camera stream"
+      level: yellow
+    - port: 1883
+      name: "MQTT"
+      level: yellow
+    - port: 3306
+      name: "Database"
+      level: yellow
+    - port: 5000
+      name: "Web page"
+      level: yellow
+    - port: 5432
+      name: "Database, PostgreSQL"
+      level: yellow
+    - port: 8000
+      name: "Web page"
+      level: yellow
+    - port: 8080
+      name: "Web page"
+      level: yellow
+    - port: 8443
+      name: "Secure web page"
+      level: yellow
+    - port: 32400
+      name: "Plex"
+      level: yellow
+schema:
+  time: "match(^([01][0-9]|2[0-3]):[0-5][0-9]$)"
+  networks:
+    - "match(^[0-9.]+/(2[4-9]|30)$)"
+  skip:
+    - "match(^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$)"
+  ports:
+    - port: port
+      name: str
+      level: list(red|yellow)
