@@ -1,5 +1,5 @@
 name: Port check
-version: "1.0.1"
+version: "1.1.0"
 slug: portcheck
 url: https://github.com/Maverine/ha-apps
 description: Checks every night which doors (network ports) are open on the devices at home.

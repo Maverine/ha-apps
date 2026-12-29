@@ -80,10 +80,21 @@ async def go():
     assert [(x["level"], x["new"]) for x in new] == [("red", True), ("yellow", True)], new
     assert new[0]["text"] == f"Office PC: Remote Desktop (23389) [{A} 23389]", new
     assert res["waiting_red"] == 1 and res["waiting_yellow"] == 1
+    assert {"text": "Office PC: Remote Desktop (23389)", "level": "red"} in res["waiting"], res
     print("ok  new doors are found, red and yellow")
     new, _ = await check()
     assert [x["new"] for x in new] == [False, False], new
     print("ok  the second time they are not new")
+
+    both = [("127.0.0.2", "0x2", A), ("127.0.0.3", "0x2", B), ("127.0.0.9", "0x2", W)]
+    arp(both[2:] + [("127.0.0.5", "0x2", "aa:aa:aa:aa:aa:05")])  # A and B are off
+    new, res = await check()
+    assert new == [] and res["waiting_red"] == res["waiting_yellow"] == 0, (new, res)
+    assert res["devices"][0]["off"] and res["devices_checked"] == 1, res
+    arp(both)  # ... and on again
+    new, res = await check()
+    assert [(x["level"], x["new"]) for x in new] == [("red", True), ("yellow", False)], new
+    print("ok  off: nothing waits. On again: red is new, yellow is not")
 
     c.publish("portcheck/approve", f"{B} 20080", qos=1); c.publish("portcheck/approve", "nonsense", qos=1); await asyncio.sleep(0.5)
     assert json.loads(got["portcheck/result"][-1])["waiting_yellow"] == 0

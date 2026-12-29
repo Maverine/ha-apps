@@ -161,7 +161,8 @@ class Portcheck:
         self.path = os.path.join(DATA, "doors.json")
         self.checking = asyncio.Lock()
         self.wake = asyncio.Event()
-        # devices: hardware address -> {"ip", "seen", "open": [ports], "approved": [ports]}
+        # devices: hardware address -> {"ip", "seen", "open": [ports], "approved": [ports],
+        # "told": [ports already reported]}
         self.memory = {"last_check": None, "devices": {}, "names": {}}
         try:
             with open(self.path, encoding="utf-8") as file:
@@ -181,11 +182,16 @@ class Portcheck:
         known = self.ports.get(port)
         return f"{known['name']} ({port})" if known else str(port)
 
+    def present(self, mac):
+        """Was the device on during the last check?"""
+        return self.memory["devices"][mac]["seen"] == self.memory["last_check"]
+
     def waiting(self):
-        """Open doors nobody approved."""
+        """Open doors nobody approved, on devices that are on."""
         return [
             (mac, port)
             for mac, device in self.memory["devices"].items()
+            if self.present(mac)
             for port in device["open"]
             if port in self.ports and port not in device["approved"]
         ]
@@ -231,13 +237,30 @@ class Portcheck:
                 self.memory["devices"].pop(mac, None)
             self.memory["last_check"] = now
             self.save()
-            fresh = set(self.waiting()) - before
+            fresh = self.fresh(before)
             log(
                 f"Done in {time.monotonic() - began:.0f} s: {len(open_now)} devices, "
                 f"{sum(len(d['ports']) for d in open_now.values())} open doors, {len(fresh)} new"
             )
             self.show()
             self.ask(fresh)
+
+    def fresh(self, before):
+        """What deserves an alert: a yellow door once, a red door each time it comes back."""
+        waiting = set(self.waiting())
+        fresh = set()
+        for mac, port in waiting:
+            told = self.memory["devices"][mac].setdefault("told", [])
+            if port not in told:
+                told.append(port)
+                fresh.add((mac, port))
+            elif self.ports[port]["level"] == "red" and (mac, port) not in before:
+                fresh.add((mac, port))
+        for mac, device in self.memory["devices"].items():
+            if self.present(mac):  # A door that was closed in between counts as new again
+                device["told"] = [p for p in device.get("told", []) if p in device["open"]]
+        self.save()
+        return fresh
 
     def ask(self, fresh):
         doors = []
@@ -266,15 +289,20 @@ class Portcheck:
                 if p in self.ports
             ]
             if doors:
-                rows.append({"name": self.name(mac), "ip": device["ip"], "doors": ", ".join(doors)})
+                row = {"name": self.name(mac), "ip": device["ip"], "doors": ", ".join(doors)}
+                rows.append(row if self.present(mac) else {**row, "off": True})
         rows.sort(key=lambda row: ipaddress.ip_address(row["ip"]))
         result = {
             "open": sum(row["doors"].count("(") for row in rows),
             "waiting_red": levels.count("red"),
             "waiting_yellow": levels.count("yellow"),
+            "waiting": [
+                {"text": f"{self.name(mac)}: {self.door(p)}", "level": self.ports[p]["level"]}
+                for mac, p in sorted(waiting)
+            ],
             "last_check": self.memory["last_check"],
             "devices_checked": sum(
-                d["seen"] == self.memory["last_check"] for d in self.memory["devices"].values()
+                self.present(mac) for mac in self.memory["devices"]
             ),
             "devices": rows,
         }
